@@ -77,12 +77,20 @@ field_table = pd.DataFrame({
 }).sort_values("пропусков, %", ascending=False)
 save_table(field_table, "work_01_fields")
 
-memory_bytes = df.memory_usage(deep=True).sum()
+compact_mb = df.memory_usage(deep=True).sum() / 1024**2
+
+string_columns = df.select_dtypes(include=["object", "string", "str"]).columns
+memory_df = df.copy()
+for column in string_columns:
+    memory_df[column] = memory_df[column].astype(object)
+
+memory_bytes = memory_df.memory_usage(deep=True).sum()
 memory_mb = memory_bytes / 1024**2
-print(f"\nОбъём памяти: {memory_mb:.2f} Мбайт")
+print(f"\nОбъём памяти (строки в object): {memory_mb:.2f} Мбайт")
+print(f"Компактное представление pandas: {compact_mb:.2f} Мбайт")
 
 memory_by_column = (
-    df.memory_usage(deep=True)
+    memory_df.memory_usage(deep=True)
       .sort_values(ascending=False)
       .rename("байт")
       .to_frame()

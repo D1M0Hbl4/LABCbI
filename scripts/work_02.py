@@ -204,6 +204,66 @@ df["ScheduledArrivalDateTimeCalculated"] = (
     + pd.to_timedelta(df["CRSElapsedTime"], unit="m")
 )
 
+planned_arrival_offset = (
+    df["CRSArrTime_Minutes"]
+    + df["CRSArrTime_DayShift"].astype("int64") * 1440
+    - df["CRSDepTime_Minutes"]
+    - df["CRSDepTime_DayShift"].astype("int64") * 1440
+    - df["CRSElapsedTime"]
+) % 1440
+valid_arrival_offset = planned_arrival_offset.notna()
+
+
+def offset_label(value):
+    if pd.isna(value):
+        return None
+    if value % 60 != 0:
+        return "не целое число часов"
+    hours = int(value if value <= 720 else value - 1440) // 60
+    if hours == 0:
+        return "0 ч"
+    return f"{hours:+d} ч".replace("-", "\u2212")
+
+
+arrival_offset_table = (
+    planned_arrival_offset[valid_arrival_offset]
+    .map(offset_label)
+    .value_counts()
+    .rename_axis("сдвиг")
+    .reset_index(name="рейсов")
+)
+save_table(arrival_offset_table, "work_02_arrival_offset")
+add_markdown("Сдвиг расчётной метки прибытия относительно CRSArrTime", md_table(
+    arrival_offset_table.set_index("сдвиг")
+))
+
+arrival_exceptions = df.loc[
+    valid_arrival_offset & (planned_arrival_offset % 60 != 0),
+    ["UniqueCarrier", "FlightNum", "Origin", "Dest", "FlightDate",
+     "CRSDepTime", "CRSArrTime", "CRSElapsedTime"],
+].copy()
+arrival_exceptions["FlightDate"] = pd.to_datetime(
+    arrival_exceptions["FlightDate"]
+).dt.strftime("%d.%m.%Y")
+for column in ["CRSDepTime", "CRSArrTime"]:
+    arrival_exceptions[column] = arrival_exceptions[column].map(
+        lambda value: f"{int(value):04d}" if pd.notna(value) else "—"
+    )
+arrival_exceptions = arrival_exceptions.rename(columns={
+    "UniqueCarrier": "Перевозчик",
+    "FlightNum": "Рейс",
+    "Origin": "Откуда",
+    "Dest": "Куда",
+    "FlightDate": "Дата",
+    "CRSDepTime": "План. вылет",
+    "CRSArrTime": "План. прилёт",
+    "CRSElapsedTime": "План. продолжительность",
+})
+save_table(arrival_exceptions, "work_02_arrival_exceptions")
+add_markdown("Исключения при проверке расчётной метки прибытия", md_table(
+    arrival_exceptions.set_index("Перевозчик")
+))
+
 df["ActualDepartureDateTimeCalculated"] = (
     df["ScheduledDepartureDateTime"]
     + pd.to_timedelta(df["DepDelay"], unit="m")

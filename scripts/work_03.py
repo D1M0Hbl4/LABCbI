@@ -86,6 +86,33 @@ register_check("invalid_distance", invalid_distance, "error",
                "Расстояние должно быть положительным")
 register_check("invalid_scheduled_elapsed", invalid_scheduled_elapsed, "error",
                "Плановая продолжительность неположительна")
+
+
+def hhmm_to_minutes(series):
+    numeric = pd.to_numeric(series, errors="coerce")
+    hours = (numeric // 100).where(numeric != 2400, 24)
+    minutes = (numeric % 100).where(numeric != 2400, 0)
+    return hours * 60 + minutes
+
+
+planned_offset = (
+    hhmm_to_minutes(df["CRSArrTime"])
+    - hhmm_to_minutes(df["CRSDepTime"])
+    - df["CRSElapsedTime"]
+) % 1440
+planned_time_inconsistent = (
+    df["CRSElapsedTime"].gt(0)
+    & planned_offset.notna()
+    & ((planned_offset % 60 != 0)
+       | ((planned_offset > 6 * 60) & (planned_offset < 18 * 60)))
+)
+register_check(
+    "planned_time_inconsistent",
+    planned_time_inconsistent,
+    "warning",
+    "CRSArrTime не согласуется с CRSDepTime + CRSElapsedTime "
+    "с учётом часового пояса",
+)
 register_check("invalid_actual_elapsed", invalid_actual_elapsed, "error",
                "Фактическая продолжительность неположительна")
 register_check("invalid_air_time", invalid_air_time, "error",
@@ -290,6 +317,7 @@ df["HasCriticalError"] = (
 
 df["HasQualityWarning"] = (
     same_origin_destination
+    | planned_time_inconsistent
     | elapsed_balance_violation
     | delay_balance_violation
     | cancelled_with_arrival_time
@@ -388,6 +416,7 @@ decision_by_check = {
     "missing_destination": "исключить из выборки",
     "negative_delay_reason": "исключить из выборки",
     "same_origin_destination": "пометить, не удалять",
+    "planned_time_inconsistent": "пометить, не удалять (возможное изменение расписания)",
     "elapsed_balance_violation": "пометить, не удалять",
     "delay_balance_violation": "пометить, не удалять",
     "cancelled_with_arrival_time": "пометить, не удалять",
@@ -417,6 +446,7 @@ rationale_by_check = {
     "missing_destination": "без аэропорта назначения рейс не определен",
     "negative_delay_reason": "компонента задержки не бывает отрицательной",
     "same_origin_destination": "возможны возвратные/специальные рейсы",
+    "planned_time_inconsistent": "разница не кратна часу и не объясняется часовым поясом",
     "elapsed_balance_violation": "порог 2 мин учебный, возможны округления",
     "delay_balance_violation": "зависит от правил публикации задержек",
     "cancelled_with_arrival_time": "необычное сочетание требует проверки деталей",
@@ -439,6 +469,7 @@ stage_by_check = {
     "invalid_actual_elapsed": 5, "invalid_air_time": 5,
     "negative_taxi_in": 5, "negative_taxi_out": 5,
     "missing_origin": 6, "missing_destination": 6, "same_origin_destination": 6,
+    "planned_time_inconsistent": 9,
     "elapsed_balance_violation": 7, "delay_balance_violation": 8,
     "cancelled_with_arrival_time": 10, "cancelled_with_air_time": 10,
     "cancelled_without_code": 10, "noncancelled_with_code": 10,
@@ -460,23 +491,11 @@ for _, row in quality_table.iterrows():
         "уровень": severity_labels.get(row["severity"], row["severity"]),
     })
 
-journal = pd.DataFrame(journal_rows).sort_values("этап")
+journal = pd.DataFrame(journal_rows).sort_values("этап").reset_index(drop=True)
+journal.insert(0, "№", journal.index + 1)
+journal.insert(1, "дата", pd.Timestamp.today().strftime("%d.%m.%Y"))
 save_table(journal, "work_03_journal")
-
-journal_short = journal.loc[
-    journal["нарушений"] > 0,
-    ["проверка", "уровень", "нарушений", "решение", "обоснование"],
-].copy()
-journal_short.loc[len(journal_short)] = {
-    "проверка": "Остальные 26 проверок",
-    "уровень": "—",
-    "нарушений": 0,
-    "решение": "строки не изменялись",
-    "обоснование": "нарушений не обнаружено",
-}
-add_markdown("Журнал обработки", md_table(
-    journal_short.set_index("проверка")
-))
+add_markdown("Журнал обработки", md_table(journal.set_index("№")))
 
 # ---------------------------------------------------------------------------
 # Вариант 4. Дубликаты
